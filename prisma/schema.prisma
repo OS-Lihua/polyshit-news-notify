@@ -1,0 +1,235 @@
+// Prisma Schema for PolyShit
+// Prediction Market News Aggregation Platform
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================
+// NextAuth.js Models (Required for Auth)
+// ============================================
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  role          Role      @default(ADMIN)
+  accounts      Account[]
+  sessions      Session[]
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Telegram binding
+  telegramSubscriber  TelegramSubscriber?
+  telegramBindingCode TelegramBindingCode?
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+enum Role {
+  ADMIN
+  VIEWER
+}
+
+// ============================================
+// Prediction Market Models
+// ============================================
+
+model Market {
+  id String @id @default(cuid())
+
+  // Source identification
+  source      Source
+  sourceId    String // Original market ID from the platform
+  conditionId String? // Polymarket condition ID
+
+  // Market content
+  question    String
+  description String? @db.Text
+  slug        String?
+
+  // Probability & State
+  probability         Float // 0.0 - 1.0 (当前概率)
+  previousProbability Float? // 上次同步时的概率，用于检测阈值跨越
+  state               MarketState @default(PENDING)
+
+  // Metadata
+  imageUrl  String?
+  volume    Float     @default(0)
+  liquidity Float     @default(0)
+  endDate   DateTime?
+  sourceUrl String?
+
+  // Publishing tracking
+  yesPublished Boolean @default(false) // Has YES_CONFIRMED been published?
+  noPublished  Boolean @default(false) // Has NO_CONFIRMED been published?
+
+  // Relations
+  publications Publication[]
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([source, sourceId])
+  @@index([state])
+  @@index([probability])
+  @@index([createdAt])
+}
+
+enum Source {
+  POLYMARKET
+  KALSHI
+  OPINION
+}
+
+enum MarketState {
+  PENDING // No threshold reached yet
+  YES_CONFIRMED // Probability >= threshold (default 90%)
+  NO_CONFIRMED // Probability <= (1 - threshold) (default 10%)
+}
+
+// ============================================
+// Publishing Models
+// ============================================
+
+model Publication {
+  id String @id @default(cuid())
+
+  // Relation to market
+  marketId String
+  market   Market @relation(fields: [marketId], references: [id], onDelete: Cascade)
+
+  // Publication details
+  channel   Channel
+  direction Direction // Was this for YES or NO confirmation?
+  status    PubStatus @default(PENDING)
+
+  // External reference
+  externalId String? // Tweet ID, Telegram message ID, etc.
+
+  // Error tracking
+  error String? @db.Text
+
+  // Timestamps
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  @@index([channel])
+  @@index([status])
+  @@index([createdAt])
+}
+
+enum Channel {
+  TWITTER
+  TELEGRAM
+  EMAIL
+}
+
+enum Direction {
+  YES // Published when probability >= threshold
+  NO // Published when probability <= (1 - threshold)
+}
+
+enum PubStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+// ============================================
+// Settings Model
+// ============================================
+
+model Settings {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model TelegramSubscriber {
+  id        String   @id @default(cuid())
+  chatId    String   @unique
+  type      ChatType
+  title     String?
+  username  String?
+  firstName String?
+  isActive  Boolean  @default(true)
+
+  // User preferences
+  threshold Float    @default(0.90)
+  sources   Source[] @default([POLYMARKET, KALSHI, OPINION])
+  language  Language @default(EN)
+
+  // Linked website user (optional)
+  userId String? @unique
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive])
+  @@index([type])
+  @@index([userId])
+}
+
+// Telegram binding verification codes
+model TelegramBindingCode {
+  id        String   @id @default(cuid())
+  code      String   @unique // 6位验证码
+  userId    String   @unique // 官网用户ID
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime // 过期时间
+  createdAt DateTime @default(now())
+}
+
+enum ChatType {
+  PRIVATE
+  GROUP
+  SUPERGROUP
+  CHANNEL
+}
+
+enum Language {
+  EN
+  ZH
+}
